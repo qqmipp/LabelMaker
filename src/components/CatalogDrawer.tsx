@@ -7,6 +7,7 @@ import {
   Plus,
   Save,
   Search,
+  Shapes,
   Trash2,
   Upload,
   X,
@@ -16,14 +17,19 @@ import type {
   CatalogCategory,
   CatalogEntry,
   LabelStripItem,
+  ShapeCategory,
+  ShapePresetId,
   TapeWidthKey,
 } from '../types';
 import { CATALOG_CATEGORIES } from '../engine/catalogStore';
+import { SHAPE_CATEGORIES, SHAPES_CATALOG } from '../engine/shapesCatalog';
 import { renderStripItemCanvas } from '../engine/renderer';
+import { ShapeThumb } from './ShapeThumb';
 import type { DictKey } from '../i18n/translations';
 
 interface CatalogDrawerProps {
   open: boolean;
+  activeTab: 'saved' | 'shapes';
   t: (key: DictKey, vars?: Record<string, string | number>) => string;
   entries: CatalogEntry[];
   activeLabel: LabelStripItem | null;
@@ -31,6 +37,8 @@ interface CatalogDrawerProps {
   activeTapeWidth: TapeWidthKey;
   defThreshold: number;
   onClose: () => void;
+  onChangeTab: (tab: 'saved' | 'shapes') => void;
+  onInsertShape: (shapeId: ShapePresetId) => void;
   onSaveCurrentLabel: (name: string, category: CatalogCategory) => void;
   onSaveCurrentSession: (name: string, category: CatalogCategory) => void;
   onInsertEntry: (entry: CatalogEntry) => void;
@@ -42,6 +50,7 @@ interface CatalogDrawerProps {
 
 export const CatalogDrawer: React.FC<CatalogDrawerProps> = ({
   open,
+  activeTab,
   t,
   entries,
   activeLabel,
@@ -49,6 +58,8 @@ export const CatalogDrawer: React.FC<CatalogDrawerProps> = ({
   activeTapeWidth,
   defThreshold,
   onClose,
+  onChangeTab,
+  onInsertShape,
   onSaveCurrentLabel,
   onSaveCurrentSession,
   onInsertEntry,
@@ -60,10 +71,21 @@ export const CatalogDrawer: React.FC<CatalogDrawerProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<'all' | CatalogCategory>('all');
   const [tapeFilter, setTapeFilter] = useState<'all' | TapeWidthKey>('all');
   const [search, setSearch] = useState('');
+  const [shapeCategory, setShapeCategory] = useState<'all' | ShapeCategory>('all');
+  const [shapeSearch, setShapeSearch] = useState('');
   const [saveMode, setSaveMode] = useState<'none' | 'label' | 'session'>('none');
   const [saveName, setSaveName] = useState('');
   const [saveCategory, setSaveCategory] = useState<CatalogCategory>('plant');
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const filteredShapes = useMemo(() => {
+    const q = shapeSearch.trim().toLowerCase();
+    return SHAPES_CATALOG.filter((s) => {
+      if (shapeCategory !== 'all' && s.category !== shapeCategory) return false;
+      if (q && !s.name.toLowerCase().includes(q) && !s.tags.some((tg) => tg.includes(q))) return false;
+      return true;
+    });
+  }, [shapeCategory, shapeSearch]);
 
   const categoryLabel = (cat: CatalogCategory): string => {
     const map: Record<CatalogCategory, DictKey> = {
@@ -188,6 +210,111 @@ export const CatalogDrawer: React.FC<CatalogDrawerProps> = ({
           </div>
         </div>
 
+        {/* Top Drawer Tabs: Saved Labels vs Shapes & Symbols */}
+        <div className="px-4 py-2 border-b border-slate-200 dark:border-[#262d3b] bg-slate-50/50 dark:bg-[#161b24] grid grid-cols-2 gap-1.5 text-xs">
+          <button
+            type="button"
+            onClick={() => onChangeTab('saved')}
+            className={`inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
+              activeTab === 'saved'
+                ? 'bg-blue-600 text-white'
+                : 'bg-white dark:bg-[#1f2533] border border-slate-200 dark:border-[#2e3748] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#283042]'
+            }`}
+          >
+            <BookMarked className="w-3.5 h-3.5" />
+            <span>{t('catalogTabSaved')}</span>
+            <span className="font-mono-num text-[11px] opacity-80">{entries.length}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeTab('shapes')}
+            className={`inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
+              activeTab === 'shapes'
+                ? 'bg-blue-600 text-white'
+                : 'bg-white dark:bg-[#1f2533] border border-slate-200 dark:border-[#2e3748] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#283042]'
+            }`}
+          >
+            <Shapes className="w-3.5 h-3.5" />
+            <span>{t('catalogTabShapes')}</span>
+            <span className="font-mono-num text-[11px] opacity-80">{SHAPES_CATALOG.length}</span>
+          </button>
+        </div>
+
+        {activeTab === 'shapes' ? (
+          <>
+            {/* Shapes & Symbols Search + Category Filters */}
+            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-[#262d3b] flex flex-col gap-2 text-xs">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={shapeSearch}
+                  onChange={(e) => setShapeSearch(e.target.value)}
+                  placeholder={t('shapesSearchPlaceholder')}
+                  className="studio-input w-full pl-8 pr-2 py-1"
+                />
+              </div>
+
+              <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShapeCategory('all')}
+                  className={`px-2 py-1 rounded text-[11px] font-medium whitespace-nowrap transition-colors ${
+                    shapeCategory === 'all'
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-slate-100 dark:bg-[#191e28] text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-[#262e3d]'
+                  }`}
+                >
+                  {t('catAll')}
+                </button>
+                {SHAPE_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setShapeCategory(cat.id)}
+                    className={`px-2 py-1 rounded text-[11px] font-medium whitespace-nowrap transition-colors ${
+                      shapeCategory === cat.id
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-slate-100 dark:bg-[#191e28] text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-[#262e3d]'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Shapes & Symbols 1-bit Grid */}
+            <div className="flex-1 overflow-y-auto p-4 text-xs">
+              {filteredShapes.length === 0 ? (
+                <p className="text-slate-500 dark:text-slate-400 text-center py-8">
+                  {t('catalogEmpty')}
+                </p>
+              ) : (
+                <div className="grid grid-cols-3 gap-2">
+                  {filteredShapes.map((shape) => (
+                    <button
+                      key={shape.id}
+                      type="button"
+                      onClick={() => {
+                        onInsertShape(shape.id);
+                      }}
+                      className="group p-2 rounded-lg border border-slate-200 dark:border-[#262d3b] bg-slate-50/60 dark:bg-[#191e28] hover:border-blue-500 dark:hover:border-blue-500 flex flex-col items-center gap-1.5 text-center transition-colors"
+                    >
+                      <div className="w-full h-11 rounded bg-white border border-slate-200 flex items-center justify-center px-1.5">
+                        <ShapeThumb shapeId={shape.id} height={28} maxWidth={78} />
+                      </div>
+                      <span className="text-[11px] font-medium text-slate-800 dark:text-slate-100 leading-tight line-clamp-1">
+                        {shape.name}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
         {/* Save Action Strip */}
         <div className="px-4 py-2.5 border-b border-slate-200 dark:border-[#262d3b] bg-slate-50/70 dark:bg-[#191e28] flex flex-col gap-2 text-xs">
           <div className="flex items-center gap-2">
@@ -407,6 +534,8 @@ export const CatalogDrawer: React.FC<CatalogDrawerProps> = ({
             })
           )}
         </div>
+          </>
+        )}
       </aside>
     </>
   );

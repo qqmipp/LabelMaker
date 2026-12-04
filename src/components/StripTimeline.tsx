@@ -735,22 +735,7 @@ export const StripTimeline: React.FC<StripTimelineProps> = ({
             </span>
           </label>
 
-          <label className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100/80 dark:bg-[#191e28] border border-slate-200 dark:border-[#262d3b]">
-            <span className="font-medium text-slate-600 dark:text-slate-300">{t('endMarginLabel')}</span>
-            <input
-              type="number"
-              min={0}
-              max={300}
-              value={stripSettings.endMarginPx}
-              onChange={(e) => onChangeMargin('endMarginPx', Math.max(0, Math.min(300, parseInt(e.target.value, 10) || 0)))}
-              className="studio-input w-12 px-1 py-0.5 font-mono-num text-right"
-            />
-            <span className="font-mono-num text-[11px] text-slate-500 dark:text-slate-400">
-              px ({pxToMm(stripSettings.endMarginPx)}mm)
-            </span>
-          </label>
-
-          {/* Quick Spacer */}
+          {/* Quick Spacer (between Start and End margins) */}
           <div className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100/80 dark:bg-[#191e28] border border-slate-200 dark:border-[#262d3b]">
             <span className="font-medium text-slate-600 dark:text-slate-300">{t('spacerQuickLabel')}</span>
             <input
@@ -840,6 +825,22 @@ export const StripTimeline: React.FC<StripTimelineProps> = ({
               )}
             </div>
           </div>
+
+          {/* End Margin */}
+          <label className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100/80 dark:bg-[#191e28] border border-slate-200 dark:border-[#262d3b]">
+            <span className="font-medium text-slate-600 dark:text-slate-300">{t('endMarginLabel')}</span>
+            <input
+              type="number"
+              min={0}
+              max={300}
+              value={stripSettings.endMarginPx}
+              onChange={(e) => onChangeMargin('endMarginPx', Math.max(0, Math.min(300, parseInt(e.target.value, 10) || 0)))}
+              className="studio-input w-12 px-1 py-0.5 font-mono-num text-right"
+            />
+            <span className="font-mono-num text-[11px] text-slate-500 dark:text-slate-400">
+              px ({pxToMm(stripSettings.endMarginPx)}mm)
+            </span>
+          </label>
         </div>
 
         <span className="font-mono-num text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">

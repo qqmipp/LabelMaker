@@ -2,18 +2,22 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  ClipboardPaste,
   Copy,
   Eye,
   EyeOff,
   Group,
   Image as ImageIcon,
   Link2,
+  Lock,
   QrCode,
   RotateCcw,
+  Shapes,
   Trash2,
   Type,
   Ungroup,
   Unlink,
+  Unlock,
   X,
 } from 'lucide-react';
 import { FONT_OPTIONS, FONT_PRESET_SIZES, pxToMm } from '../types';
@@ -27,6 +31,7 @@ import type {
   ImageSpec,
   LabelStripItem,
   LinkedTemplate,
+  ShapePresetId,
   SpacerStripItem,
   StripItem,
   StripSettings,
@@ -34,6 +39,7 @@ import type {
 } from '../types';
 import { applyProportionalGroupScale } from '../engine/renderer';
 import { genId, resetObjectTransform } from '../engine/migration';
+import { SHAPE_CATEGORIES, SHAPES_CATALOG, getShapeCatalogEntry } from '../engine/shapesCatalog';
 import type { DictKey } from '../i18n/translations';
 
 interface InspectorPanelProps {
@@ -46,9 +52,13 @@ interface InspectorPanelProps {
   selectedObjectIds: Set<string>;
   batchHeaders: string[];
   defSpacerPx: number;
+  canPasteObjects: boolean;
   onSelectObjectIds: (next: Set<string>) => void;
   onGroupSelected: () => void;
   onUngroupSelected: () => void;
+  onCopyObjects: () => void;
+  onPasteClipboard: () => void;
+  onDeleteSelectedObjects: () => void;
   onUpdateLabelObjects: (updater: (objs: FreeObject[]) => FreeObject[], commitHistory: boolean) => void;
   onUpdateBlockCopies: (itemId: string, copies: number) => void;
   onUpdateSpacer: (itemId: string, patch: Partial<SpacerStripItem>) => void;
@@ -60,6 +70,7 @@ interface InspectorPanelProps {
   onBatchApplyCopies: (copies: number) => void;
   onDeleteSelectedBlocks: () => void;
   onFocusTextInput: (el: HTMLInputElement | HTMLTextAreaElement) => void;
+  onFocusArea?: () => void;
 }
 
 const PRESET_SET = new Set<number>(FONT_PRESET_SIZES);
@@ -74,9 +85,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   selectedObjectIds,
   batchHeaders,
   defSpacerPx,
+  canPasteObjects,
   onSelectObjectIds,
   onGroupSelected,
   onUngroupSelected,
+  onCopyObjects,
+  onPasteClipboard,
+  onDeleteSelectedObjects,
   onUpdateLabelObjects,
   onUpdateBlockCopies,
   onUpdateSpacer,
@@ -88,6 +103,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onBatchApplyCopies,
   onDeleteSelectedBlocks,
   onFocusTextInput,
+  onFocusArea,
 }) => {
   const [batchSpacerPx, setBatchSpacerPx] = useState(defSpacerPx);
   const [batchCutStyle, setBatchCutStyle] = useState<CutStyle>('dashed');
@@ -153,6 +169,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   };
 
   const handleLayerSelect = (e: React.MouseEvent, obj: FreeObject, dispIdx: number) => {
+    onFocusArea?.();
     const next = new Set(selectedObjectIds);
     if (e.shiftKey && lastLayerIdx >= 0) {
       const a = Math.min(lastLayerIdx, dispIdx);
@@ -210,8 +227,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           selectedObjectIds.has(o.id)
             ? {
                 ...o,
-                xPct: Number(Math.max(-25, Math.min(125, o.xPct + dxPct)).toFixed(2)),
-                yPct: Number(Math.max(-25, Math.min(125, o.yPct + dyPct)).toFixed(2)),
+                xPct: o.lockX
+                  ? o.xPct
+                  : Number(Math.max(-25, Math.min(125, o.xPct + dxPct)).toFixed(2)),
+                yPct: o.lockY
+                  ? o.yPct
+                  : Number(Math.max(-25, Math.min(125, o.yPct + dyPct)).toFixed(2)),
               }
             : o
         ),
@@ -232,6 +253,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const renderKindIcon = (kind: FreeObject['kind']) => {
     if (kind === 'qr') return <QrCode className="w-3.5 h-3.5 text-emerald-500 shrink-0" />;
     if (kind === 'image') return <ImageIcon className="w-3.5 h-3.5 text-blue-500 shrink-0" />;
+    if (kind === 'shape') return <Shapes className="w-3.5 h-3.5 text-amber-500 shrink-0" />;
     return <Type className="w-3.5 h-3.5 text-violet-500 shrink-0" />;
   };
 
@@ -451,11 +473,39 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           <>
             {/* 1. Z-Order Object Layers List */}
             <div className="rounded-lg border border-slate-200 dark:border-[#262d3b] bg-slate-50/60 dark:bg-[#191e28] p-2.5 flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-1">
+              <div className="flex items-center justify-between gap-1 flex-wrap">
                 <h3 className="font-display text-xs font-semibold text-slate-800 dark:text-slate-100">
                   {t('layersTitle')}
                 </h3>
                 <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={selectedObjects.length === 0}
+                    onClick={onCopyObjects}
+                    title={`${t('btnCopy')} (Ctrl+C)`}
+                    className="p-1 rounded bg-slate-200/80 dark:bg-[#262e3d] hover:bg-slate-300 dark:hover:bg-[#323d50] disabled:opacity-35 disabled:cursor-not-allowed"
+                  >
+                    <Copy className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canPasteObjects}
+                    onClick={onPasteClipboard}
+                    title={`${t('btnPaste')} (Ctrl+V)`}
+                    className="p-1 rounded bg-slate-200/80 dark:bg-[#262e3d] hover:bg-slate-300 dark:hover:bg-[#323d50] disabled:opacity-35 disabled:cursor-not-allowed"
+                  >
+                    <ClipboardPaste className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedObjects.length === 0}
+                    onClick={onDeleteSelectedObjects}
+                    title={`${t('btnDeleteObj')} (Del)`}
+                    className="p-1 rounded bg-slate-200/80 dark:bg-[#262e3d] hover:bg-red-100 dark:hover:bg-red-950/40 text-slate-700 dark:text-slate-200 hover:text-red-600 disabled:opacity-35 disabled:cursor-not-allowed"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                  <span className="h-3.5 w-px bg-slate-300 dark:bg-[#323b4e] mx-0.5" aria-hidden="true" />
                   <button
                     type="button"
                     disabled={selectedObjects.length < 2}
@@ -464,7 +514,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium bg-slate-200/80 dark:bg-[#262e3d] hover:bg-slate-300 dark:hover:bg-[#323d50] disabled:opacity-35 disabled:cursor-not-allowed"
                   >
                     <Group className="w-3 h-3" />
-                    <span>{t('btnGroup')}</span>
                   </button>
                   <button
                     type="button"
@@ -492,7 +541,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         ? (obj.text || obj.name).split('\n')[0]
                         : obj.kind === 'qr'
                           ? obj.qrPayload || obj.name
-                          : obj.imageSpec?.title || obj.name;
+                          : obj.kind === 'shape'
+                            ? obj.shapeId === 'sym_power' && obj.name === 'Power On/Off'
+                              ? getShapeCatalogEntry(obj.shapeId).name
+                              : obj.name || getShapeCatalogEntry(obj.shapeId).name
+                            : obj.imageSpec?.title || obj.name;
 
                     return (
                       <div
@@ -522,8 +575,23 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         {renderKindIcon(obj.kind)}
 
                         <div className="flex-1 min-w-0">
-                          <div className="truncate text-[11px] font-medium text-slate-800 dark:text-slate-100">
-                            {labelPreview}
+                          <div className="truncate text-[11px] font-medium text-slate-800 dark:text-slate-100 flex items-center gap-1">
+                            <span className="truncate">{labelPreview}</span>
+                            {(obj.lockX || obj.lockY) && (
+                              <span
+                                title={
+                                  obj.lockX && obj.lockY
+                                    ? t('lockedXY')
+                                    : obj.lockX
+                                      ? t('lockedX')
+                                      : t('lockedY')
+                                }
+                                className="inline-flex items-center gap-0.5 text-[9px] font-mono-num font-semibold text-amber-600 dark:text-amber-400 shrink-0"
+                              >
+                                <Lock className="w-2.5 h-2.5" />
+                                <span>{obj.lockX && obj.lockY ? 'XY' : obj.lockX ? 'X' : 'Y'}</span>
+                              </span>
+                            )}
                           </div>
                           {(gNum || obj.blendMode !== 'normal') && (
                             <div className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
@@ -677,6 +745,46 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       </button>
                     ))}
                   </div>
+                </div>
+
+                {/* Multi-select Lock X / Lock Y toggles */}
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allX = selectedObjects.every((o) => o.lockX);
+                      onUpdateLabelObjects(
+                        (objs) => objs.map((o) => (selectedObjectIds.has(o.id) ? { ...o, lockX: !allX } : o)),
+                        true
+                      );
+                    }}
+                    className={`inline-flex items-center justify-center gap-1 py-1 rounded text-[11px] font-medium border transition-colors ${
+                      selectedObjects.every((o) => o.lockX)
+                        ? 'bg-amber-600 text-white border-amber-600'
+                        : 'bg-white dark:bg-[#141820] text-slate-700 dark:text-slate-200 border-slate-300 dark:border-[#374154]'
+                    }`}
+                  >
+                    {selectedObjects.every((o) => o.lockX) ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                    <span>{t('lockXLabel')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allY = selectedObjects.every((o) => o.lockY);
+                      onUpdateLabelObjects(
+                        (objs) => objs.map((o) => (selectedObjectIds.has(o.id) ? { ...o, lockY: !allY } : o)),
+                        true
+                      );
+                    }}
+                    className={`inline-flex items-center justify-center gap-1 py-1 rounded text-[11px] font-medium border transition-colors ${
+                      selectedObjects.every((o) => o.lockY)
+                        ? 'bg-amber-600 text-white border-amber-600'
+                        : 'bg-white dark:bg-[#141820] text-slate-700 dark:text-slate-200 border-slate-300 dark:border-[#374154]'
+                    }`}
+                  >
+                    {selectedObjects.every((o) => o.lockY) ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                    <span>{t('lockYLabel')}</span>
+                  </button>
                 </div>
 
                 <label className="flex flex-col gap-1">
@@ -957,6 +1065,101 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   </div>
                 )}
 
+                {/* Shape / Border / Line / Arrow / Symbol controls */}
+                {singleObj.kind === 'shape' && (() => {
+                  const shapeEntry = getShapeCatalogEntry(singleObj.shapeId);
+                  return (
+                    <div className="flex flex-col gap-2 pb-2 border-b border-slate-200 dark:border-[#262d3b]">
+                      <label className="flex flex-col gap-1">
+                        <span className="text-slate-600 dark:text-slate-300">{t('shapePresetLabel')}</span>
+                        <select
+                          value={singleObj.shapeId || 'rect_frame'}
+                          onChange={(e) => {
+                            const nextId = e.target.value as ShapePresetId;
+                            const nextEntry = getShapeCatalogEntry(nextId);
+                            updateSingleObj(
+                              {
+                                shapeId: nextId,
+                                name: nextEntry.name,
+                                strokeWidthPx: singleObj.strokeWidthPx ?? nextEntry.defaultStrokePx,
+                                shapeFilled: nextEntry.supportsFill ? Boolean(singleObj.shapeFilled) : false,
+                              },
+                              true
+                            );
+                          }}
+                          className="studio-input px-2 py-1"
+                        >
+                          {SHAPE_CATEGORIES.map((cat) => (
+                            <optgroup key={cat.id} label={cat.label}>
+                              {SHAPES_CATALOG.filter((s) => s.category === cat.id).map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-600 dark:text-slate-300">
+                            {t('strokeThicknessLabel')}
+                          </span>
+                          <span className="font-mono-num text-slate-700 dark:text-slate-200">
+                            {singleObj.strokeWidthPx ?? shapeEntry.defaultStrokePx} px
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1}
+                          max={12}
+                          step={1}
+                          value={singleObj.strokeWidthPx ?? shapeEntry.defaultStrokePx}
+                          onChange={(e) =>
+                            updateSingleObj(
+                              { strokeWidthPx: Math.max(1, Math.min(12, parseInt(e.target.value, 10) || 1)) },
+                              false
+                            )
+                          }
+                          onPointerUp={() => onUpdateLabelObjects((o) => o, true)}
+                          className="accent-blue-600"
+                        />
+                      </label>
+
+                      <label className="flex flex-col gap-0.5">
+                        <span className="text-slate-600 dark:text-slate-300 font-mono-num">
+                          {t('shapeBaseSizeLabel')}: {singleObj.shapeBasePct ?? shapeEntry.defaultBasePct}%
+                        </span>
+                        <input
+                          type="range"
+                          min={15}
+                          max={100}
+                          step={5}
+                          value={singleObj.shapeBasePct ?? shapeEntry.defaultBasePct}
+                          onChange={(e) =>
+                            updateSingleObj({ shapeBasePct: parseInt(e.target.value, 10) || 75 }, false)
+                          }
+                          onPointerUp={() => onUpdateLabelObjects((o) => o, true)}
+                          className="accent-blue-600"
+                        />
+                      </label>
+
+                      {shapeEntry.supportsFill && (
+                        <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(singleObj.shapeFilled)}
+                            onChange={(e) => updateSingleObj({ shapeFilled: e.target.checked }, true)}
+                            className="accent-blue-600"
+                          />
+                          <span>{t('shapeFilledLabel')}</span>
+                        </label>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 {/* Pixel Blend Mode / Underlay Inversion */}
                 <label className="flex flex-col gap-1">
                   <span className="text-slate-600 dark:text-slate-300">{t('blendModeLabel')}</span>
@@ -974,44 +1177,79 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   </select>
                 </label>
 
-                {/* Position X / Y (%) */}
+                {/* Position X / Y (%) with Independent Axis Lock Switches */}
                 <div className="grid grid-cols-2 gap-2">
-                  <label className="flex flex-col gap-1">
+                  <div className="flex flex-col gap-1">
                     <span className="text-slate-600 dark:text-slate-300">{t('posXLabel')}</span>
-                    <input
-                      id="objPosXInput"
-                      type="number"
-                      min={-25}
-                      max={125}
-                      step={1}
-                      value={Math.round(singleObj.xPct * 10) / 10}
-                      onChange={(e) =>
-                        updateSingleObj(
-                          { xPct: Math.max(-25, Math.min(125, parseFloat(e.target.value) || 0)) },
-                          true
-                        )
-                      }
-                      className="studio-input px-2 py-1 font-mono-num"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1">
+                    <div className="flex items-center gap-1">
+                      <input
+                        id="objPosXInput"
+                        type="number"
+                        min={-25}
+                        max={125}
+                        step={1}
+                        disabled={Boolean(singleObj.lockX)}
+                        value={Math.round(singleObj.xPct * 10) / 10}
+                        onChange={(e) =>
+                          updateSingleObj(
+                            { xPct: Math.max(-25, Math.min(125, parseFloat(e.target.value) || 0)) },
+                            true
+                          )
+                        }
+                        className="studio-input w-full min-w-0 px-2 py-1 font-mono-num disabled:opacity-50"
+                      />
+                      <button
+                        type="button"
+                        id="objLockXBtn"
+                        aria-pressed={Boolean(singleObj.lockX)}
+                        title={singleObj.lockX ? t('unlockXTip') : t('lockXTip')}
+                        onClick={() => updateSingleObj({ lockX: !singleObj.lockX }, true)}
+                        className={`p-1.5 rounded border shrink-0 transition-colors ${
+                          singleObj.lockX
+                            ? 'bg-amber-600 border-amber-600 text-white'
+                            : 'bg-white dark:bg-[#141820] border-slate-300 dark:border-[#374154] text-slate-500 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        {singleObj.lockX ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
                     <span className="text-slate-600 dark:text-slate-300">{t('posYLabel')}</span>
-                    <input
-                      id="objPosYInput"
-                      type="number"
-                      min={-25}
-                      max={125}
-                      step={1}
-                      value={Math.round(singleObj.yPct * 10) / 10}
-                      onChange={(e) =>
-                        updateSingleObj(
-                          { yPct: Math.max(-25, Math.min(125, parseFloat(e.target.value) || 0)) },
-                          true
-                        )
-                      }
-                      className="studio-input px-2 py-1 font-mono-num"
-                    />
-                  </label>
+                    <div className="flex items-center gap-1">
+                      <input
+                        id="objPosYInput"
+                        type="number"
+                        min={-25}
+                        max={125}
+                        step={1}
+                        disabled={Boolean(singleObj.lockY)}
+                        value={Math.round(singleObj.yPct * 10) / 10}
+                        onChange={(e) =>
+                          updateSingleObj(
+                            { yPct: Math.max(-25, Math.min(125, parseFloat(e.target.value) || 0)) },
+                            true
+                          )
+                        }
+                        className="studio-input w-full min-w-0 px-2 py-1 font-mono-num disabled:opacity-50"
+                      />
+                      <button
+                        type="button"
+                        id="objLockYBtn"
+                        aria-pressed={Boolean(singleObj.lockY)}
+                        title={singleObj.lockY ? t('unlockYTip') : t('lockYTip')}
+                        onClick={() => updateSingleObj({ lockY: !singleObj.lockY }, true)}
+                        className={`p-1.5 rounded border shrink-0 transition-colors ${
+                          singleObj.lockY
+                            ? 'bg-amber-600 border-amber-600 text-white'
+                            : 'bg-white dark:bg-[#141820] border-slate-300 dark:border-[#374154] text-slate-500 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        {singleObj.lockY ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
                 {/* Stretch X / Y (%) */}

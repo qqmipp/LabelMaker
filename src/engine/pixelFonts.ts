@@ -762,3 +762,280 @@ export function renderVectorTextCanvas(
 
   return textLayer;
 }
+
+export interface TextLineMetrics {
+  lineIdx: number;
+  startUtf16: number;
+  endUtf16: number;
+  y0: number;
+  y1: number;
+  x0: number;
+  lineW: number;
+  stops: Array<{ utf16: number; x: number }>;
+}
+
+export interface TextLayoutMetrics {
+  bitmapW: number;
+  bitmapH: number;
+  lineH: number;
+  lines: TextLineMetrics[];
+}
+
+/**
+ * Computes exact per-grapheme caret stops and line boxes in unscaled object bitmap space,
+ * matching renderPixelFontCanvas and renderVectorTextCanvas pixel-for-pixel.
+ */
+export function measureTextLayoutMetrics(
+  text: string,
+  fontFamily: FontFamilyId | undefined,
+  fontPx: number,
+  bold: boolean,
+  align: TextAlignMode
+): TextLayoutMetrics {
+  const raw = (text ?? '').replace(/\r/g, '');
+  const rawLines = raw.split('\n');
+
+  if (isPixelBitmapFont(fontFamily)) {
+    const fam = fontFamily!;
+    const is4x6 = fam === 'pixel_4x6';
+    const is6x8 = fam === 'pixel_6x8';
+    const is7x9 = fam === 'pixel_7x9';
+
+    const baseH = is4x6 ? 6 : is7x9 ? 9 : is6x8 ? 8 : 7;
+    const scale = Math.max(1, Math.min(24, Math.round(fontPx / baseH)));
+    const thickenX = is7x9 || (bold && !is4x6) ? 1 : 0;
+    const thickenY = is7x9 ? 1 : 0;
+    const charGap = (is6x8 || is7x9 ? 2 : 1) * scale;
+    const lineGap = Math.max(1, Math.round(scale * (is4x6 ? 1.5 : 2)));
+    const rowH = (baseH + thickenY) * scale;
+
+    const parsed = rawLines.map((line) => {
+      const graphemes = splitGraphemes(line);
+      const cells: Array<{ g: string; w: number }> = [];
+      for (const g of graphemes) {
+        const m = lookupPixelGlyph(g, fam);
+        if (m) {
+          cells.push({ g, w: (m.glyphW + (g === ' ' ? 0 : thickenX)) * scale });
+        } else {
+          const fb = renderThermalGraphemeCanvas(g, Math.max(rowH, 10), bold);
+          if (fb) cells.push({ g, w: fb.width });
+          else cells.push({ g, w: (is4x6 ? 4 : 5) * scale });
+        }
+      }
+      const lineW =
+        cells.length === 0
+          ? 0
+          : cells.reduce((acc, it) => acc + it.w, 0) + Math.max(0, cells.length - 1) * charGap;
+      return { cells, lineW, rawLen: line.length };
+    });
+
+    const maxLineW = Math.max(4, ...parsed.map((l) => l.lineW));
+    const padX = Math.max(1, scale);
+    const padY = Math.max(1, scale);
+    const bitmapW = maxLineW + padX * 2;
+    const bitmapH = rawLines.length * rowH + Math.max(0, rawLines.length - 1) * lineGap + padY * 2;
+
+    const lines: TextLineMetrics[] = [];
+    let offset = 0;
+    parsed.forEach((pl, lineIdx) => {
+      const y0 = padY + lineIdx * (rowH + lineGap);
+      const y1 = y0 + rowH;
+      let x0 = padX;
+      if (align === 'center') x0 = padX + Math.round((maxLineW - pl.lineW) / 2);
+      else if (align === 'right') x0 = padX + (maxLineW - pl.lineW);
+
+      const stops: Array<{ utf16: number; x: number }> = [{ utf16: offset, x: x0 }];
+      let cursorX = x0;
+      let u = offset;
+      pl.cells.forEach((cell, cIdx) => {
+        u += cell.g.length;
+        cursorX += cell.w + (cIdx < pl.cells.length - 1 ? charGap : 0);
+        stops.push({ utf16: u, x: cursorX });
+      });
+
+      lines.push({
+        lineIdx,
+        startUtf16: offset,
+        endUtf16: offset + pl.rawLen,
+        y0,
+        y1,
+        x0,
+        lineW: pl.lineW,
+        stops,
+      });
+      offset += pl.rawLen + 1; // +1 for '\n'
+    });
+
+    return { bitmapW, bitmapH, lineH: rowH, lines };
+  }
+
+  // Vector + emoji text layout (identical to renderVectorTextCanvas)
+  const lineH = Math.max(fontPx + 2, Math.round(fontPx * 1.18));
+  const weight = bold ? '700' : '400';
+  const stack = getVectorFontStack(fontFamily);
+  const fontStr = `${weight} ${fontPx}px ${stack}`;
+  const mc = document.createElement('canvas').getContext('2d')!;
+  mc.font = fontStr;
+  const emojiTargetH = Math.max(8, Math.round(fontPx * 1.05));
+  const emojiPad = Math.max(1, Math.round(fontPx * 0.08));
+
+  const parsed = rawLines.map((ln) => {
+    const graphemes = splitGraphemes(ln);
+    // Track cumulative width per grapheme boundary using full-prefix measurement for accurate kerning
+    const relStops: Array<{ len: number; x: number }> = [];
+    let prefixText = '';
+    let baseOffset = 0;
+    let totalW = 0;
+
+    for (const g of graphemes) {
+      if (isEmojiGrapheme(g)) {
+        if (prefixText) {
+          baseOffset += mc.measureText(prefixText).width;
+          prefixText = '';
+        }
+        const ec = renderThermalGraphemeCanvas(g, emojiTargetH, bold);
+        const ew = ec ? ec.width + emojiPad * 2 : 0;
+        baseOffset += ew;
+        totalW = baseOffset;
+        relStops.push({ len: g.length, x: totalW });
+      } else {
+        prefixText += g;
+        totalW = baseOffset + mc.measureText(prefixText).width;
+        relStops.push({ len: g.length, x: totalW });
+      }
+    }
+    return { relStops, lineW: totalW, rawLen: ln.length };
+  });
+
+  const maxLineW = Math.max(4, Math.ceil(Math.max(...parsed.map((l) => l.lineW))));
+  const padX = 2;
+  const padY = 1;
+  const bitmapW = Math.max(4, maxLineW + padX * 2);
+  const bitmapH = Math.max(6, rawLines.length * lineH + padY * 2);
+
+  const lines: TextLineMetrics[] = [];
+  let offset = 0;
+  parsed.forEach((pl, lineIdx) => {
+    const y0 = padY + lineIdx * lineH;
+    const y1 = y0 + lineH;
+    let x0 = padX;
+    if (align === 'center') x0 = padX + (maxLineW - pl.lineW) / 2;
+    else if (align === 'right') x0 = padX + (maxLineW - pl.lineW);
+
+    const stops: Array<{ utf16: number; x: number }> = [{ utf16: offset, x: x0 }];
+    let u = offset;
+    for (const s of pl.relStops) {
+      u += s.len;
+      stops.push({ utf16: u, x: x0 + s.x });
+    }
+
+    lines.push({
+      lineIdx,
+      startUtf16: offset,
+      endUtf16: offset + pl.rawLen,
+      y0,
+      y1,
+      x0,
+      lineW: pl.lineW,
+      stops,
+    });
+    offset += pl.rawLen + 1;
+  });
+
+  return { bitmapW, bitmapH, lineH, lines };
+}
+
+export function getCaretMetricsAt(
+  layout: TextLayoutMetrics,
+  utf16Index: number
+): { x: number; y0: number; y1: number; lineIdx: number } {
+  const idx = Math.max(0, utf16Index);
+  let line = layout.lines[layout.lines.length - 1];
+  for (const ln of layout.lines) {
+    if (idx >= ln.startUtf16 && idx <= ln.endUtf16) {
+      line = ln;
+      break;
+    }
+  }
+  let best = line.stops[0];
+  let bestDist = Infinity;
+  for (const s of line.stops) {
+    const d = Math.abs(s.utf16 - idx);
+    if (d < bestDist) {
+      bestDist = d;
+      best = s;
+    }
+  }
+  return { x: best.x, y0: line.y0, y1: line.y1, lineIdx: line.lineIdx };
+}
+
+export function getSelectionRectsForRange(
+  layout: TextLayoutMetrics,
+  selStart: number,
+  selEnd: number
+): Array<{ x: number; y: number; w: number; h: number }> {
+  const a = Math.min(selStart, selEnd);
+  const b = Math.max(selStart, selEnd);
+  if (a === b) return [];
+
+  const rects: Array<{ x: number; y: number; w: number; h: number }> = [];
+  for (const ln of layout.lines) {
+    const lo = Math.max(a, ln.startUtf16);
+    const hi = Math.min(b, ln.endUtf16);
+    if (lo > hi) continue;
+    if (lo === hi && b > ln.endUtf16 && a <= ln.endUtf16) {
+      // Selected trailing newline on empty/end line
+      const endStop = ln.stops[ln.stops.length - 1];
+      rects.push({ x: endStop.x, y: ln.y0, w: Math.max(4, layout.lineH * 0.3), h: ln.y1 - ln.y0 });
+      continue;
+    }
+    if (lo === hi) continue;
+
+    let xLo = ln.stops[0].x;
+    let xHi = ln.stops[ln.stops.length - 1].x;
+    let dLo = Infinity;
+    let dHi = Infinity;
+    for (const s of ln.stops) {
+      if (Math.abs(s.utf16 - lo) < dLo) {
+        dLo = Math.abs(s.utf16 - lo);
+        xLo = s.x;
+      }
+      if (Math.abs(s.utf16 - hi) < dHi) {
+        dHi = Math.abs(s.utf16 - hi);
+        xHi = s.x;
+      }
+    }
+    if (xHi > xLo) {
+      rects.push({ x: xLo, y: ln.y0, w: xHi - xLo, h: ln.y1 - ln.y0 });
+    }
+  }
+  return rects;
+}
+
+export function hitTestTextLayout(
+  layout: TextLayoutMetrics,
+  localX: number,
+  localY: number
+): number {
+  let targetLine = layout.lines[0];
+  let bestYDist = Infinity;
+  for (const ln of layout.lines) {
+    const midY = (ln.y0 + ln.y1) / 2;
+    const d = localY >= ln.y0 && localY <= ln.y1 ? 0 : Math.abs(localY - midY);
+    if (d < bestYDist) {
+      bestYDist = d;
+      targetLine = ln;
+    }
+  }
+  let bestStop = targetLine.stops[0];
+  let bestXDist = Infinity;
+  for (const s of targetLine.stops) {
+    const d = Math.abs(localX - s.x);
+    if (d < bestXDist) {
+      bestXDist = d;
+      bestStop = s;
+    }
+  }
+  return bestStop.utf16;
+}
+

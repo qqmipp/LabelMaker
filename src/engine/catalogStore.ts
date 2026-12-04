@@ -10,6 +10,11 @@ import type {
   WorkspaceSession,
 } from '../types';
 import { createQrObject, createStarterLabel, createTextObject, genId } from './migration';
+import {
+  createDefaultDataSourceConfig,
+  sanitizeBatchState,
+  stripDataSourceSecrets,
+} from './dataSync';
 
 export const STORAGE_SESSIONS_KEY = 'labelmaker_sessions_v131';
 export const STORAGE_CATALOG_KEY = 'labelmaker_catalog_v131';
@@ -27,6 +32,8 @@ export function createEmptyBatchState(): BatchDataState {
     previewRecordIdx: 0,
     statusMessage: '',
     statusIsError: false,
+    sourceConfig: createDefaultDataSourceConfig(),
+    printLedger: {},
   };
 }
 
@@ -376,7 +383,7 @@ export function loadSessionsFromStorage(): {
       strip: s.strip || { tapeWidth: '12', startMarginPx: 0, endMarginPx: 81 },
       templates: s.templates || {},
       items: Array.isArray(s.items) ? s.items : [],
-      batch: s.batch ? { ...createEmptyBatchState(), ...s.batch } : createEmptyBatchState(),
+      batch: sanitizeBatchState(s.batch),
     }));
     const activeId =
       sessions.some((s) => s.id === parsed.activeSessionId)
@@ -393,9 +400,13 @@ export function saveSessionsToStorage(
   activeSessionId: string
 ): void {
   try {
+    const safeSessions = sessions.map((s) => ({
+      ...s,
+      batch: stripDataSourceSecrets(s.batch),
+    }));
     localStorage.setItem(
       STORAGE_SESSIONS_KEY,
-      JSON.stringify({ activeSessionId, sessions })
+      JSON.stringify({ activeSessionId, sessions: safeSessions })
     );
   } catch {
     // Ignore quota errors gracefully

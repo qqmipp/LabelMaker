@@ -1,9 +1,16 @@
 import { encodeQr } from './qrGen';
 import { processImageToCanvas } from './imagePipeline';
-import { isPixelBitmapFont, renderPixelFontCanvas, renderVectorTextCanvas } from './pixelFonts';
+import {
+  isPixelBitmapFont,
+  measureTextLayoutMetrics,
+  renderPixelFontCanvas,
+  renderVectorTextCanvas,
+} from './pixelFonts';
+import { getShapeCatalogEntry, renderShapeBitmap } from './shapesCatalog';
 import { getTapeSpecs } from '../types';
 import type {
   BlendMode,
+  BorderStyle,
   FreeObject,
   LabelStripItem,
   LinkedTemplate,
@@ -19,6 +26,111 @@ export interface VariableContext {
   previewHeaders?: string[];
   previewRow?: string[] | null;
   forcePreview?: boolean;
+}
+
+export function getFramePadPx(
+  border: boolean,
+  borderThicknessPx?: number,
+  borderStyle?: BorderStyle
+): number {
+  if (!border) return 0;
+  const t = Math.max(1, Math.min(8, Math.round(borderThicknessPx ?? 1)));
+  if (borderStyle === 'double') {
+    const gap = Math.max(1, Math.min(3, Math.ceil(t * 0.75)));
+    return t * 2 + gap + 1;
+  }
+  return t + 1;
+}
+
+export function drawLabelFrameBorder(
+  ctx: CanvasRenderingContext2D,
+  totalW: number,
+  heightPx: number,
+  thicknessPx = 1,
+  style: BorderStyle = 'solid'
+): void {
+  const t = Math.max(1, Math.min(8, Math.round(thicknessPx || 1)));
+  ctx.fillStyle = '#000000';
+
+  if (style === 'solid') {
+    ctx.fillRect(0, 0, totalW, t);
+    ctx.fillRect(0, Math.max(0, heightPx - t), totalW, t);
+    ctx.fillRect(0, 0, t, heightPx);
+    ctx.fillRect(Math.max(0, totalW - t), 0, t, heightPx);
+    return;
+  }
+
+  if (style === 'double') {
+    // Outer ring
+    ctx.fillRect(0, 0, totalW, t);
+    ctx.fillRect(0, Math.max(0, heightPx - t), totalW, t);
+    ctx.fillRect(0, 0, t, heightPx);
+    ctx.fillRect(Math.max(0, totalW - t), 0, t, heightPx);
+    // Inner ring
+    const gap = Math.max(1, Math.min(3, Math.ceil(t * 0.75)));
+    const inset = t + gap;
+    if (totalW > inset * 2 + t && heightPx > inset * 2 + t) {
+      ctx.fillRect(inset, inset, totalW - inset * 2, t);
+      ctx.fillRect(inset, heightPx - inset - t, totalW - inset * 2, t);
+      ctx.fillRect(inset, inset, t, heightPx - inset * 2);
+      ctx.fillRect(totalW - inset - t, inset, t, heightPx - inset * 2);
+    }
+    return;
+  }
+
+  if (style === 'dashed') {
+    const dash = Math.max(3, t * 3);
+    const step = dash + Math.max(2, t * 2);
+    for (let x = 0; x < totalW; x += step) {
+      const len = Math.min(dash, totalW - x);
+      ctx.fillRect(x, 0, len, t);
+      ctx.fillRect(x, Math.max(0, heightPx - t), len, t);
+    }
+    for (let y = 0; y < heightPx; y += step) {
+      const len = Math.min(dash, heightPx - y);
+      ctx.fillRect(0, y, t, len);
+      ctx.fillRect(Math.max(0, totalW - t), y, t, len);
+    }
+    return;
+  }
+
+  // 'rounded': crisp 1-bit rounded frame composited ink-only
+  const buf = document.createElement('canvas');
+  buf.width = totalW;
+  buf.height = heightPx;
+  const bctx = buf.getContext('2d', { willReadFrequently: true })!;
+  bctx.clearRect(0, 0, totalW, heightPx);
+  bctx.strokeStyle = '#000000';
+  bctx.lineWidth = t;
+  const half = t / 2;
+  const rw = Math.max(2, totalW - t);
+  const rh = Math.max(2, heightPx - t);
+  const r = Math.max(2, Math.min(Math.round(heightPx * 0.24), Math.round(totalW * 0.18), t * 2 + 5));
+  bctx.beginPath();
+  bctx.moveTo(half + r, half);
+  bctx.lineTo(half + rw - r, half);
+  bctx.quadraticCurveTo(half + rw, half, half + rw, half + r);
+  bctx.lineTo(half + rw, half + rh - r);
+  bctx.quadraticCurveTo(half + rw, half + rh, half + rw - r, half + rh);
+  bctx.lineTo(half + r, half + rh);
+  bctx.quadraticCurveTo(half, half + rh, half, half + rh - r);
+  bctx.lineTo(half, half + r);
+  bctx.quadraticCurveTo(half, half, half + r, half);
+  bctx.closePath();
+  bctx.stroke();
+
+  const bData = bctx.getImageData(0, 0, totalW, heightPx).data;
+  const dstImg = ctx.getImageData(0, 0, totalW, heightPx);
+  const dd = dstImg.data;
+  for (let i = 0; i < bData.length; i += 4) {
+    if (bData[i + 3] >= 110) {
+      dd[i] = 0;
+      dd[i + 1] = 0;
+      dd[i + 2] = 0;
+      dd[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(dstImg, 0, 0);
 }
 
 export function lookupVariableValue(token: string, ctx?: VariableContext): string {
@@ -66,7 +178,10 @@ export function resolveLabelItem(
 ): {
   widthMode: 'auto' | 'fixed';
   fixedWidthPx: number;
+  autoPadPx: number;
   border: boolean;
+  borderThicknessPx: number;
+  borderStyle: BorderStyle;
   freeObjects: FreeObject[];
   title: string;
 } {
@@ -104,15 +219,45 @@ export function resolveLabelItem(
     .map((o) => o.imageSpec?.title || o.name)
     .join(' · ');
 
-  const computedTitle = textSummary || qrSummary || imgSummary || item.title || 'Label';
+  const shapeSummary = resolvedObjects
+    .filter((o) => o.visible && o.kind === 'shape')
+    .map((o) => o.name || getShapeCatalogEntry(o.shapeId).name)
+    .join(' · ');
+
+  const computedTitle = textSummary || qrSummary || imgSummary || shapeSummary || item.title || 'Label';
+
+  const rawAutoPad = tpl ? tpl.autoPadPx : item.autoPadPx;
+  const rawBorderThick = tpl ? tpl.borderThicknessPx : item.borderThicknessPx;
+  const rawBorderStyle = tpl ? tpl.borderStyle : item.borderStyle;
 
   return {
     widthMode: tpl ? tpl.widthMode : item.widthMode,
     fixedWidthPx: tpl ? tpl.fixedWidthPx : item.fixedWidthPx,
+    autoPadPx: Math.max(0, Math.min(60, Math.round(rawAutoPad ?? 8))),
     border: tpl ? tpl.border : item.border,
+    borderThicknessPx: Math.max(1, Math.min(8, Math.round(rawBorderThick ?? 1))),
+    borderStyle: rawBorderStyle || 'solid',
     freeObjects: resolvedObjects,
     title: computedTitle,
   };
+}
+
+export function computeTextObjectLayout(obj: FreeObject, innerH: number) {
+  const raw = (obj.text ?? '').replace(/\r/g, '');
+  const lines = raw.split('\n');
+  const fixedPx =
+    typeof obj.fontSize === 'number' && Number.isFinite(obj.fontSize)
+      ? Math.max(6, Math.min(256, Math.round(obj.fontSize)))
+      : null;
+  const autoPx = Math.max(
+    6,
+    Math.floor((innerH / Math.max(1, lines.length)) * (lines.length === 1 ? 0.56 : 0.72))
+  );
+  const fontPx = fixedPx ?? autoPx;
+  const align = obj.align || 'left';
+  const isPixel = isPixelBitmapFont(obj.fontFamily);
+  const bold = isPixel ? obj.bold === true : obj.bold !== false;
+  return measureTextLayoutMetrics(raw, obj.fontFamily, fontPx, bold, align);
 }
 
 /**
@@ -187,11 +332,19 @@ function renderObjectBaseBitmap(
     return processImageToCanvas(obj.imageSpec, targetH, null, fallbackThreshold);
   }
 
+  if (obj.kind === 'shape') {
+    const entry = getShapeCatalogEntry(obj.shapeId);
+    const pct = Math.max(15, Math.min(100, obj.shapeBasePct ?? entry.defaultBasePct));
+    const targetH = Math.max(8, Math.round(innerH * (pct / 100)));
+    const strokePx = Math.max(1, Math.min(12, Math.round(obj.strokeWidthPx ?? entry.defaultStrokePx)));
+    return renderShapeBitmap(entry.id, targetH, strokePx, Boolean(obj.shapeFilled));
+  }
+
   return null;
 }
 
 /**
- * Estimates a sensible auto label width when widthMode === 'auto'.
+ * Computes a tight content-aware auto label width when widthMode === 'auto'.
  */
 export function computeLabelWidthPx(
   objects: FreeObject[],
@@ -199,28 +352,46 @@ export function computeLabelWidthPx(
   fixedWidthPx: number,
   heightPx: number,
   border: boolean,
-  fallbackThreshold = 160
+  fallbackThreshold = 160,
+  autoPadPx = 8,
+  borderThicknessPx = 1,
+  borderStyle: BorderStyle = 'solid'
 ): number {
   if (widthMode === 'fixed') {
-    return Math.max(32, Math.min(2000, Math.round(fixedWidthPx || 200)));
+    return Math.max(24, Math.min(2000, Math.round(fixedWidthPx || 200)));
   }
 
-  const framePad = border ? 2 : 0;
+  const framePad = getFramePadPx(border, borderThicknessPx, borderStyle);
   const innerH = Math.max(12, heightPx - framePad * 2);
-  let requiredW = Math.max(140, Math.round(heightPx * 2.8));
+  const pad = Math.max(0, Math.min(60, Math.round(autoPadPx ?? 8)));
+  let requiredInnerW = 0;
+  let visibleCount = 0;
 
   for (const obj of objects) {
     if (!obj.visible) continue;
     const base = renderObjectBaseBitmap(obj, innerH, fallbackThreshold);
     if (!base) continue;
+    visibleCount += 1;
     const sw = Math.max(2, Math.round(base.width * ((obj.scaleX || 100) / 100)));
     const sh = Math.max(2, Math.round(base.height * ((obj.scaleY || 100) / 100)));
     const rad = ((obj.angle || 0) * Math.PI) / 180;
     const rotW = Math.ceil(Math.abs(sw * Math.cos(rad)) + Math.abs(sh * Math.sin(rad)));
-    requiredW = Math.max(requiredW, rotW + 16);
+
+    let needed = rotW + pad * 2;
+    const p = (obj.xPct ?? 50) / 100;
+    if (p >= 0.08 && p <= 0.92) {
+      const needLeft = Math.ceil((rotW / 2 + pad) / Math.max(0.18, p));
+      const needRight = Math.ceil((rotW / 2 + pad) / Math.max(0.18, 1 - p));
+      needed = Math.max(needed, needLeft, needRight);
+    }
+    requiredInnerW = Math.max(requiredInnerW, needed);
   }
 
-  return Math.max(48, Math.min(1600, requiredW + framePad * 2));
+  if (visibleCount === 0) {
+    requiredInnerW = Math.max(64, Math.round(heightPx * 1.8));
+  }
+
+  return Math.max(32, Math.min(1800, requiredInnerW + framePad * 2));
 }
 
 /**
@@ -359,7 +530,10 @@ export function renderFreeObjectsToCanvas(
     resolved.fixedWidthPx,
     heightPx,
     resolved.border,
-    fallbackThreshold
+    fallbackThreshold,
+    resolved.autoPadPx,
+    resolved.borderThicknessPx,
+    resolved.borderStyle
   );
 
   const out = document.createElement('canvas');
@@ -369,7 +543,7 @@ export function renderFreeObjectsToCanvas(
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, totalW, heightPx);
 
-  const framePad = resolved.border ? 2 : 0;
+  const framePad = getFramePadPx(resolved.border, resolved.borderThicknessPx, resolved.borderStyle);
   const innerW = Math.max(4, totalW - framePad * 2);
   const innerH = Math.max(8, heightPx - framePad * 2);
 
@@ -413,14 +587,59 @@ export function renderFreeObjectsToCanvas(
   }
 
   if (resolved.border) {
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, totalW, 1);
-    ctx.fillRect(0, heightPx - 1, totalW, 1);
-    ctx.fillRect(0, 0, 1, heightPx);
-    ctx.fillRect(totalW - 1, 0, 1, heightPx);
+    drawLabelFrameBorder(ctx, totalW, heightPx, resolved.borderThicknessPx, resolved.borderStyle);
   }
 
   return { canvas: out, boxes, widthPx: totalW, heightPx };
+}
+
+/**
+ * Computes a tight content-aware fixed width and re-anchors all object xPct
+ * values so every object keeps its exact relative pixel spacing with symmetric
+ * left/right padding (`autoPadPx`).
+ */
+export function computeAutoFitLabel(
+  item: LabelStripItem,
+  heightPx: number,
+  templates: Record<string, LinkedTemplate>,
+  fallbackCtx?: VariableContext,
+  fallbackThreshold = 160
+): { widthPx: number; freeObjects: FreeObject[] } {
+  const resolved = resolveLabelItem(item, templates, fallbackCtx);
+  const rendered = renderFreeObjectsToCanvas(item, heightPx, templates, fallbackCtx, fallbackThreshold);
+  const tpl = item.templateId ? templates[item.templateId] : undefined;
+  const rawObjects = tpl ? tpl.freeObjects : item.freeObjects;
+  const framePad = getFramePadPx(resolved.border, resolved.borderThicknessPx, resolved.borderStyle);
+  const pad = Math.max(0, Math.min(60, Math.round(resolved.autoPadPx ?? 8)));
+
+  if (!rendered.boxes.length) {
+    const emptyW = Math.max(64, Math.round(heightPx * 1.8)) + framePad * 2;
+    return { widthPx: emptyW, freeObjects: rawObjects };
+  }
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  for (const b of rendered.boxes) {
+    if (b.x < minX) minX = b.x;
+    if (b.x + b.w > maxX) maxX = b.x + b.w;
+  }
+
+  const contentSpan = Math.max(8, maxX - minX);
+  const newInnerW = Math.max(24, Math.min(1800, Math.ceil(contentSpan + pad * 2)));
+  const newTotalW = Math.max(32, Math.min(2000, newInnerW + framePad * 2));
+  const oldInnerW = Math.max(4, rendered.widthPx - framePad * 2);
+
+  const updatedObjects = rawObjects.map((obj) => {
+    const oldCx = framePad + ((obj.xPct ?? 50) / 100) * oldInnerW;
+    const newCx = framePad + pad + (oldCx - minX);
+    const nextXPct = ((newCx - framePad) / newInnerW) * 100;
+    return {
+      ...obj,
+      xPct: Number(Math.max(-25, Math.min(125, nextXPct)).toFixed(2)),
+    };
+  });
+
+  return { widthPx: newTotalW, freeObjects: updatedObjects };
 }
 
 export function renderSpacerCanvas(item: SpacerStripItem, heightPx: number): HTMLCanvasElement {
@@ -555,12 +774,14 @@ export function computeSnappedDelta(
   labelH: number,
   gridSizePx: number,
   snapEnabled: boolean,
-  border: boolean
+  border: boolean,
+  borderThicknessPx = 1,
+  borderStyle: BorderStyle = 'solid'
 ): { dx: number; dy: number; guides: SnapGuide[] } {
   if (!snapEnabled) return { dx: rawDx, dy: rawDy, guides: [] };
 
   const threshold = Math.min(3.5, Math.max(1.5, gridSizePx * 0.45));
-  const framePad = border ? 2 : 0;
+  const framePad = getFramePadPx(border, borderThicknessPx, borderStyle);
 
   // Candidate edges/center of moving box after applying raw delta
   const mLeft = movingBox.x + rawDx;
@@ -666,8 +887,8 @@ export function applyProportionalGroupScale(
 
   return objects.map((obj) => {
     if (!selectedIds.has(obj.id)) return obj;
-    const nextX = anchorXPct + (obj.xPct - anchorXPct) * safeKx;
-    const nextY = anchorYPct + (obj.yPct - anchorYPct) * safeKy;
+    const nextX = obj.lockX ? obj.xPct : anchorXPct + (obj.xPct - anchorXPct) * safeKx;
+    const nextY = obj.lockY ? obj.yPct : anchorYPct + (obj.yPct - anchorYPct) * safeKy;
     const nextScaleX = Math.max(10, Math.min(400, Math.round((obj.scaleX || 100) * safeKx)));
     const nextScaleY = Math.max(10, Math.min(400, Math.round((obj.scaleY || 100) * safeKy)));
     return {

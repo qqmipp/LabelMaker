@@ -2,6 +2,7 @@ import { APP_VERSION } from '../types';
 import type {
   AppSettings,
   BlendMode,
+  BorderStyle,
   CutStyle,
   EccLevel,
   FreeObject,
@@ -10,11 +11,13 @@ import type {
   LinkedTemplate,
   ProjectSnapshot,
   SerializedProjectV130,
+  ShapePresetId,
   SpacerStripItem,
   StripItem,
   TapeWidthKey,
 } from '../types';
 import { createDefaultImageSpec, ensureDecodedImageAsync } from './imagePipeline';
+import { getShapeCatalogEntry } from './shapesCatalog';
 
 let idCounter = 1;
 export function genId(prefix = 'id'): string {
@@ -79,9 +82,38 @@ export function createImageObject(
     scaleX: 100,
     scaleY: 100,
     angle: 0,
+    lockX: false,
+    lockY: false,
     blendMode: 'normal',
     imageSpec,
     imgBasePct: 95,
+    ...overrides,
+  };
+}
+
+export function createShapeObject(
+  shapeId: ShapePresetId,
+  overrides: Partial<FreeObject> = {}
+): FreeObject {
+  const entry = getShapeCatalogEntry(shapeId);
+  return {
+    id: genId('obj'),
+    groupId: null,
+    kind: 'shape',
+    name: overrides.name || entry.name,
+    visible: true,
+    xPct: 50,
+    yPct: 50,
+    scaleX: 100,
+    scaleY: 100,
+    angle: 0,
+    lockX: false,
+    lockY: false,
+    blendMode: 'normal',
+    shapeId: entry.id,
+    strokeWidthPx: entry.defaultStrokePx,
+    shapeFilled: entry.defaultFilled,
+    shapeBasePct: entry.defaultBasePct,
     ...overrides,
   };
 }
@@ -234,6 +266,8 @@ export function resetObjectTransform(obj: FreeObject): FreeObject {
     scaleX: 100,
     scaleY: 100,
     angle: 0,
+    lockX: false,
+    lockY: false,
     blendMode: 'normal',
     visible: true,
   };
@@ -282,10 +316,15 @@ interface LegacyBlockLike {
   autoCrop?: boolean;
   imgPos?: string;
   imgScale?: number;
-  // v1.3.0 fields
+  // v1.3.x fields
   widthMode?: 'auto' | 'fixed';
   fixedWidthPx?: number;
+  autoPadPx?: number;
+  borderThicknessPx?: number;
+  borderStyle?: BorderStyle;
   freeObjects?: FreeObject[];
+  sourceRowKey?: string | null;
+  sourceRowHash?: string | null;
 }
 
 function migrateLegacyLayoutToFreeObjects(
@@ -451,20 +490,36 @@ function migrateLegacyLayoutToFreeObjects(
 }
 
 function sanitizeFreeObject(raw: Partial<FreeObject>, defThreshold: number, defAutoCrop: boolean): FreeObject {
-  const kind = raw.kind === 'qr' || raw.kind === 'image' ? raw.kind : 'text';
+  const kind =
+    raw.kind === 'qr' || raw.kind === 'image' || raw.kind === 'shape' ? raw.kind : 'text';
   const validBlend: BlendMode[] = ['normal', 'xor', 'invert_self', 'white_backing', 'black_backing'];
   const blendMode = validBlend.includes(raw.blendMode as BlendMode) ? (raw.blendMode as BlendMode) : 'normal';
+  const shapeEntry = kind === 'shape' ? getShapeCatalogEntry(raw.shapeId) : null;
+  const rawName =
+    kind === 'shape' && shapeEntry?.id === 'sym_power' && raw.name === 'Power On/Off'
+      ? shapeEntry.name
+      : raw.name;
   return {
     id: raw.id || genId('obj'),
     groupId: raw.groupId || null,
     kind,
-    name: raw.name || (kind === 'qr' ? 'QR Code' : kind === 'image' ? 'Image' : 'Text'),
+    name:
+      rawName ||
+      (kind === 'qr'
+        ? 'QR Code'
+        : kind === 'image'
+          ? 'Image'
+          : kind === 'shape'
+            ? shapeEntry?.name || 'Shape'
+            : 'Text'),
     visible: raw.visible !== false,
     xPct: Number.isFinite(raw.xPct) ? Number(raw.xPct) : 50,
     yPct: Number.isFinite(raw.yPct) ? Number(raw.yPct) : 50,
     scaleX: Number.isFinite(raw.scaleX) ? Math.max(10, Math.min(400, Number(raw.scaleX))) : 100,
     scaleY: Number.isFinite(raw.scaleY) ? Math.max(10, Math.min(400, Number(raw.scaleY))) : 100,
     angle: Number.isFinite(raw.angle) ? Math.max(-180, Math.min(180, Number(raw.angle))) : 0,
+    lockX: !!raw.lockX,
+    lockY: !!raw.lockY,
     blendMode,
     text: kind === 'text' ? (raw.text ?? '') : undefined,
     fontFamily: kind === 'text' ? (raw.fontFamily || 'sans') : undefined,
@@ -486,6 +541,16 @@ function sanitizeFreeObject(raw: Partial<FreeObject>, defThreshold: number, defA
           )
         : undefined,
     imgBasePct: kind === 'image' ? Math.max(25, Math.min(100, raw.imgBasePct ?? 95)) : undefined,
+    shapeId: kind === 'shape' ? shapeEntry!.id : undefined,
+    strokeWidthPx:
+      kind === 'shape'
+        ? Math.max(1, Math.min(12, Math.round(raw.strokeWidthPx ?? shapeEntry!.defaultStrokePx)))
+        : undefined,
+    shapeFilled: kind === 'shape' ? (raw.shapeFilled ?? shapeEntry!.defaultFilled) : undefined,
+    shapeBasePct:
+      kind === 'shape'
+        ? Math.max(20, Math.min(100, Math.round(raw.shapeBasePct ?? shapeEntry!.defaultBasePct)))
+        : undefined,
   };
 }
 
@@ -533,7 +598,10 @@ export async function hydrateProjectData(
           name: (rawTpl as unknown as LinkedTemplate).name || k,
           widthMode: rawTpl.widthMode === 'auto' ? 'auto' : 'fixed',
           fixedWidthPx: rawTpl.fixedWidthPx || 220,
+          autoPadPx: Number.isFinite(rawTpl.autoPadPx) ? Math.max(0, Math.min(60, Number(rawTpl.autoPadPx))) : 8,
           border: !!rawTpl.border,
+          borderThicknessPx: Math.max(1, Math.min(8, Math.round(rawTpl.borderThicknessPx ?? 1))),
+          borderStyle: rawTpl.borderStyle || 'solid',
           freeObjects: objs,
         };
       } else {
@@ -546,7 +614,10 @@ export async function hydrateProjectData(
           name: `Migrated ${k}`,
           widthMode: 'fixed',
           fixedWidthPx: migrated.fixedWidthPx,
+          autoPadPx: 8,
           border: !!rawTpl.border,
+          borderThicknessPx: 1,
+          borderStyle: 'solid',
           freeObjects: migrated.freeObjects,
         };
       }
@@ -580,10 +651,15 @@ export async function hydrateProjectData(
         copies: Math.max(1, parseInt(String(raw.copies ?? 1), 10) || 1),
         widthMode: raw.widthMode === 'auto' ? 'auto' : 'fixed',
         fixedWidthPx: Math.max(32, Math.min(2000, raw.fixedWidthPx || 220)),
+        autoPadPx: Number.isFinite(raw.autoPadPx) ? Math.max(0, Math.min(60, Number(raw.autoPadPx))) : 8,
         border: !!raw.border,
+        borderThicknessPx: Math.max(1, Math.min(8, Math.round(raw.borderThicknessPx ?? 1))),
+        borderStyle: raw.borderStyle || 'solid',
         freeObjects: objs,
         templateId: raw.templateId && templates[raw.templateId] ? raw.templateId : null,
         recordData: raw.recordData ? { ...raw.recordData } : null,
+        sourceRowKey: raw.sourceRowKey ?? null,
+        sourceRowHash: raw.sourceRowHash ?? null,
       });
       continue;
     }

@@ -7,7 +7,72 @@ export type TextAlignMode = 'left' | 'center' | 'right';
 export type DitherMode = 'threshold' | 'atkinson' | 'floyd';
 export type FitMode = 'contain' | 'cover';
 
-export type ObjectKind = 'text' | 'qr' | 'image';
+export type ObjectKind = 'text' | 'qr' | 'image' | 'shape';
+export type BorderStyle = 'solid' | 'dashed' | 'double' | 'rounded';
+export type ShapeCategory = 'borders' | 'lines' | 'arrows' | 'safety' | 'plant' | 'organization';
+export type ShapePresetId =
+  // Borders & Frames
+  | 'rect_frame'
+  | 'rounded_frame'
+  | 'dashed_frame'
+  | 'double_frame'
+  | 'corner_brackets'
+  | 'pill_badge'
+  | 'solid_rect'
+  // Lines & Dividers
+  | 'line_solid'
+  | 'line_dashed'
+  | 'line_dotted'
+  | 'line_double'
+  // Arrows
+  | 'arrow_right'
+  | 'arrow_left'
+  | 'arrow_up'
+  | 'arrow_down'
+  | 'arrow_both'
+  | 'chevron_right'
+  | 'arrow_turn_right'
+  // Safety & Electrical Symbols
+  | 'sym_bolt'
+  | 'sym_warning'
+  | 'sym_flame'
+  | 'sym_fragile'
+  | 'sym_prohibited'
+  | 'sym_earth'
+  | 'sym_power'
+  | 'sym_power_on_off'
+  | 'sym_power_on'
+  | 'sym_power_off'
+  | 'sym_power_io'
+  | 'sym_recycle'
+  | 'sym_lock'
+  | 'sym_unlock'
+  // Plant & Garden Symbols
+  | 'sym_leaf'
+  | 'sym_sun'
+  | 'sym_half_sun'
+  | 'sym_water'
+  | 'sym_scissors'
+  | 'sym_temp'
+  | 'sym_flower'
+  // Organization & Tech Symbols
+  | 'sym_check'
+  | 'sym_cross'
+  | 'sym_star'
+  | 'sym_heart'
+  | 'sym_home'
+  | 'sym_wrench'
+  | 'sym_box'
+  | 'sym_plug'
+  | 'sym_wifi'
+  | 'sym_usb'
+  | 'sym_folder'
+  | 'sym_clock'
+  | 'sym_phone'
+  | 'sym_mail'
+  | 'sym_info'
+  | 'sym_tag';
+
 export type BlendMode =
   | 'normal'
   | 'xor'
@@ -87,6 +152,10 @@ export interface FreeObject {
   scaleY: number;
   /** Rotation in degrees (-180..180) */
   angle: number;
+  /** Freeze horizontal movement (Position X) */
+  lockX?: boolean;
+  /** Freeze vertical movement (Position Y) */
+  lockY?: boolean;
   /** 1-bit pixel compositing mode */
   blendMode: BlendMode;
 
@@ -106,6 +175,12 @@ export interface FreeObject {
   // Image properties
   imageSpec?: ImageSpec;
   imgBasePct?: number; // 25..100 of label height before stretch
+
+  // Shape / Border / Line / Arrow / Symbol properties
+  shapeId?: ShapePresetId;
+  strokeWidthPx?: number; // 1..12
+  shapeFilled?: boolean;
+  shapeBasePct?: number; // 25..100 of label height before stretch
 }
 
 export interface LinkedTemplate {
@@ -113,7 +188,10 @@ export interface LinkedTemplate {
   name: string;
   widthMode: 'auto' | 'fixed';
   fixedWidthPx: number;
+  autoPadPx?: number;
   border: boolean;
+  borderThicknessPx?: number;
+  borderStyle?: BorderStyle;
   freeObjects: FreeObject[];
 }
 
@@ -124,11 +202,22 @@ export interface LabelStripItem {
   copies: number;
   widthMode: 'auto' | 'fixed';
   fixedWidthPx: number;
+  autoPadPx?: number;
   border: boolean;
+  borderThicknessPx?: number;
+  borderStyle?: BorderStyle;
   freeObjects: FreeObject[];
   templateId: string | null;
   recordData: Record<string, string> | null;
+  /** Key of the data source row that created this label (for Print Ledger tracking) */
+  sourceRowKey?: string | null;
+  /** Content fingerprint hash of the data source row when this label was created */
+  sourceRowHash?: string | null;
 }
+
+export type InternalClipboardPayload =
+  | { kind: 'objects'; objects: FreeObject[]; copiedAt: number }
+  | { kind: 'labels'; items: LabelStripItem[]; templates: Record<string, LinkedTemplate>; copiedAt: number };
 
 export interface SpacerStripItem {
   id: string;
@@ -186,6 +275,38 @@ export interface SerializedProjectV130 {
   items: StripItem[];
 }
 
+export type DataSourceMode = 'manual' | 'local_file' | 'url';
+export type RowSyncStatus = 'new' | 'updated' | 'printed';
+
+export interface DataSourceConfig {
+  mode: DataSourceMode;
+  /** Display name of connected file or URL endpoint */
+  sourceLabel: string;
+  /** URL for CSV / TSV / JSON / OData / SharePoint / Google Sheets endpoints */
+  url: string;
+  /** Optional custom HTTP header name (kept strictly in memory, never persisted/exported) */
+  authHeaderName?: string;
+  /** Optional custom HTTP header value (kept strictly in memory, never persisted/exported) */
+  authHeaderValue?: string;
+  /** Selected unique key column ('__auto__', '__row__', or exact header name) */
+  keyColumn: string;
+  /** Auto-check polling interval in seconds (0 = Off) */
+  autoPollSec: number;
+  /** ISO timestamp of last successful sync check */
+  lastCheckedAt: string | null;
+  /** Last known local file modification timestamp (ms) */
+  lastFileModifiedMs?: number | null;
+}
+
+export interface PrintLedgerEntry {
+  rowKey: string;
+  contentHash: string;
+  lastPrintedAt: string;
+  printCount: number;
+  /** Snapshot of field values at the time of last print (used to show which columns changed) */
+  lastValues?: Record<string, string>;
+}
+
 export interface BatchDataState {
   rawText: string;
   rawMatrix: string[][];
@@ -198,6 +319,8 @@ export interface BatchDataState {
   previewRecordIdx: number;
   statusMessage: string;
   statusIsError: boolean;
+  sourceConfig: DataSourceConfig;
+  printLedger: Record<string, PrintLedgerEntry>;
 }
 
 export interface WorkspaceSession {
@@ -268,8 +391,8 @@ export interface SnapGuide {
   kind: 'grid' | 'margin' | 'center' | 'object';
 }
 
-export const APP_VERSION = '1.3.1';
-export const APP_FILE_BASE = 'LabelMaker_1_3_1';
+export const APP_VERSION = '1.3.3';
+export const APP_FILE_BASE = 'LabelMaker_1_3_3';
 export const DPI = 180;
 export const PX_PER_MM = DPI / 25.4;
 export const MAX_HEAD_BYTES = 16;

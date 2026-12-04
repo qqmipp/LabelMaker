@@ -5,7 +5,7 @@ import * as esbuild from 'esbuild';
 
 const rootDir = process.cwd();
 const distAssetsDir = path.join(rootDir, 'dist', 'assets');
-const outHtmlPath = path.join(rootDir, 'public', 'LabelMaker_1_3_1.html');
+const outHtmlPath = path.join(rootDir, 'public', 'LabelMaker_1_3_3.html');
 
 // 1. Run vite build so Tailwind v4 compiles and tree-shakes the exact stylesheet
 execSync('npx vite build', { cwd: rootDir, stdio: 'inherit' });
@@ -49,7 +49,7 @@ const offlineHtml = `<!doctype html>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>LabelMaker 1.3.1 – DYMO LabelManager 280 / 420P</title>
+    <title>LabelMaker 1.3.3 – DYMO LabelManager 280 / 420P</title>
     <style>${cssContent}</style>
   </head>
   <body class="bg-slate-50 dark:bg-[#0E1116] text-slate-900 dark:text-slate-100 antialiased selection:bg-blue-500/25">
@@ -63,4 +63,4 @@ fs.mkdirSync(path.dirname(outHtmlPath), { recursive: true });
 fs.writeFileSync(outHtmlPath, offlineHtml, 'utf8');
 
 const kb = (Buffer.byteLength(offlineHtml, 'utf8') / 1024).toFixed(1);
-console.log(`Built self-contained offline HTML: public/LabelMaker_1_3_1.html (${kb} KB)`);
+console.log(`Built self-contained offline HTML: public/LabelMaker_1_3_3.html (${kb} KB)`);

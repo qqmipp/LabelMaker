@@ -1,5 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, GripVertical, Link2, Maximize2, Minimize2, X } from 'lucide-react';
+import {
+  ChevronDown,
+  ClipboardPaste,
+  Copy,
+  GripVertical,
+  Link2,
+  Maximize2,
+  Minimize2,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type { LabelStripItem, LinkedTemplate, StripItem } from '../types';
 import { renderStripItemCanvas, resolveLabelItem } from '../engine/renderer';
 import type { VariableContext } from '../engine/renderer';
@@ -15,14 +25,18 @@ interface StripSidebarProps {
   fallbackCtx?: VariableContext;
   defThreshold: number;
   renderTick: number;
+  canPasteLabels: boolean;
   onToggleListPosition: () => void;
   onSelectChange: (next: Set<string>, anchorIdx: number) => void;
   onSelectPreset: (mode: 'all' | 'spacers' | 'labels' | 'none') => void;
   onMoveItem: (fromIdx: number, toIdx: number) => void;
+  onCopyLabels: () => void;
+  onPasteClipboard: () => void;
   onDeleteItem: (itemId: string) => void;
   onDeleteSelected: () => void;
   onDropFilesAt: (files: FileList, insertAt: number) => void;
   onScrollTimelineToItem: (itemId: string) => void;
+  onFocusArea?: () => void;
 }
 
 interface LabelEntry {
@@ -44,14 +58,18 @@ export const StripSidebar: React.FC<StripSidebarProps> = ({
   fallbackCtx,
   defThreshold,
   renderTick,
+  canPasteLabels,
   onToggleListPosition,
   onSelectChange,
   onSelectPreset,
   onMoveItem,
+  onCopyLabels,
+  onPasteClipboard,
   onDeleteItem,
   onDeleteSelected,
   onDropFilesAt,
   onScrollTimelineToItem,
+  onFocusArea,
 }) => {
   const [selectMenuOpen, setSelectMenuOpen] = useState(false);
   const [dragFromStripIdx, setDragFromStripIdx] = useState(-1);
@@ -86,6 +104,7 @@ export const StripSidebar: React.FC<StripSidebarProps> = ({
   }, [labelEntries, templates, fallbackCtx, defThreshold, renderTick]);
 
   const handleRowClick = (e: React.MouseEvent, entry: LabelEntry, rowIdx: number) => {
+    onFocusArea?.();
     const next = new Set(selectedIds);
     if (e.shiftKey && lastAnchorRowRef.current >= 0) {
       const a = Math.min(lastAnchorRowRef.current, rowIdx);
@@ -188,7 +207,34 @@ export const StripSidebar: React.FC<StripSidebarProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            disabled={selectedIds.size === 0}
+            onClick={onCopyLabels}
+            title={`${t('btnCopy')} (Ctrl+C)`}
+            className="p-1 rounded text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-[#262e3d] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+          >
+            <Copy className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={!canPasteLabels}
+            onClick={onPasteClipboard}
+            title={`${t('btnPaste')} (Ctrl+V)`}
+            className="p-1 rounded text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-[#262e3d] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+          >
+            <ClipboardPaste className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={selectedIds.size === 0}
+            onClick={onDeleteSelected}
+            title={`${t('btnDeleteSelected')} (Del)`}
+            className="p-1 rounded text-slate-500 dark:text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
           <button
             type="button"
             onClick={onToggleListPosition}

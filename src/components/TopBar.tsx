@@ -39,8 +39,7 @@ interface TopBarProps {
   onQuickAddImage: () => void;
   onOpenProject: () => void;
   onSaveProject: () => void;
-  onExportWorkspaceBackup: () => void;
-  onImportWorkspaceBackup: () => void;
+  onExportActiveSession: () => void;
   onDownloadOfflineHtml: () => void;
   onClearStrip: () => void;
   onOpenSettings: () => void;
@@ -69,8 +68,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onQuickAddImage,
   onOpenProject,
   onSaveProject,
-  onExportWorkspaceBackup,
-  onImportWorkspaceBackup,
+  onExportActiveSession,
   onDownloadOfflineHtml,
   onClearStrip,
   onOpenSettings,
@@ -216,7 +214,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <ChevronDown className="w-3 h-3 opacity-70" />
           </button>
           {openMenu === 'project' && (
-            <div className="absolute right-0 top-full mt-1.5 w-52 p-1 rounded-lg bg-white dark:bg-[#191e28] border border-slate-200 dark:border-[#374154] shadow-lg z-50 flex flex-col gap-0.5">
+            <div className="absolute right-0 top-full mt-1.5 w-60 p-1 rounded-lg bg-white dark:bg-[#191e28] border border-slate-200 dark:border-[#374154] shadow-lg z-50 flex flex-col gap-0.5">
               <button
                 type="button"
                 onClick={() => {
@@ -225,7 +223,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 }}
                 className="flex items-center gap-2 px-2.5 py-1.5 rounded text-xs text-left text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#262e3d]"
               >
-                <FolderOpen className="w-3.5 h-3.5 text-slate-500" />
+                <FolderOpen className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                 <span>{t('btnOpenProject')}</span>
               </button>
               <button
@@ -236,32 +234,21 @@ export const TopBar: React.FC<TopBarProps> = ({
                 }}
                 className="flex items-center gap-2 px-2.5 py-1.5 rounded text-xs text-left text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#262e3d]"
               >
-                <Save className="w-3.5 h-3.5 text-slate-500" />
+                <Save className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                 <span>{t('btnSaveProject')}</span>
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  onExportActiveSession();
+                }}
+                className="flex items-center gap-2 px-2.5 py-1.5 rounded text-xs text-left text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#262e3d]"
+              >
+                <Download className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span>{t('btnExportActiveSession')}</span>
+              </button>
               <hr className="my-1 border-slate-200 dark:border-[#262d3b]" />
-              <button
-                type="button"
-                onClick={() => {
-                  setOpenMenu(null);
-                  onExportWorkspaceBackup();
-                }}
-                className="flex items-center gap-2 px-2.5 py-1.5 rounded text-xs text-left text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#262e3d]"
-              >
-                <Download className="w-3.5 h-3.5 text-slate-500" />
-                <span>{t('btnExportWorkspace')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setOpenMenu(null);
-                  onImportWorkspaceBackup();
-                }}
-                className="flex items-center gap-2 px-2.5 py-1.5 rounded text-xs text-left text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#262e3d]"
-              >
-                <FolderOpen className="w-3.5 h-3.5 text-slate-500" />
-                <span>{t('btnImportWorkspace')}</span>
-              </button>
               <button
                 type="button"
                 onClick={() => {
