@@ -1,0 +1,6 @@
+{
+  "name": "LabelMaker 1.3.0",
+  "description": "Precision offline thermal label studio for DYMO LabelManager 280 and 420P with free layers, Snap-to-Grid, grouping, XOR underlay inversion, QR generator, and Excel/CSV batch printing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
